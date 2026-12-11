@@ -6,6 +6,7 @@
 #include <string_view>
 
 #include "common.h"
+#include "endpoint.h"
 
 namespace xvc
 {
@@ -13,7 +14,7 @@ namespace xvc
 class Server
 {
 public:
-    explicit Server(std::string_view host = "192.168.177.100", int port = 8000) noexcept;
+    explicit Server(std::string_view host = device_host(), int port = device_port()) noexcept;
 
     bool root(std::chrono::milliseconds timeout = std::chrono::milliseconds(1000)) const;
 

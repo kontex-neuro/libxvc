@@ -2,10 +2,13 @@ target_sources(xvc
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/xvc.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/camera.cc
+        ${CMAKE_CURRENT_SOURCE_DIR}/capture.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/port_pool.cc
         # ${CMAKE_CURRENT_SOURCE_DIR}/stream.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/ws_client.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/server.cc
+        ${CMAKE_CURRENT_SOURCE_DIR}/endpoint.cc
+        ${CMAKE_CURRENT_SOURCE_DIR}/analytics.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/validator.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/update/cloud_tls.h
         ${CMAKE_CURRENT_SOURCE_DIR}/update/artifact.cc
@@ -27,7 +30,10 @@ target_sources(xvc
         FILES
             ${CMAKE_CURRENT_SOURCE_DIR}/xvc.h
             ${CMAKE_CURRENT_SOURCE_DIR}/camera.h
+            ${CMAKE_CURRENT_SOURCE_DIR}/capture.h
             ${CMAKE_CURRENT_SOURCE_DIR}/server.h
+            ${CMAKE_CURRENT_SOURCE_DIR}/endpoint.h
+            ${CMAKE_CURRENT_SOURCE_DIR}/analytics.h
             # ${CMAKE_CURRENT_SOURCE_DIR}/stream.h
             ${CMAKE_CURRENT_SOURCE_DIR}/common.h
             ${CMAKE_CURRENT_SOURCE_DIR}/ws_client.h

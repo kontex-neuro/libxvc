@@ -1,10 +1,13 @@
 #include "camera.h"
+#include "capture.h"
 
 #include <cpr/api.h>
 #include <spdlog/spdlog.h>
 
 #include <nlohmann/json.hpp>
 #include <string_view>
+#include <mutex>
+#include <unordered_map>
 
 #include "port_pool.h"
 #include "validator.h"
@@ -13,7 +16,6 @@ using nlohmann::json;
 
 namespace
 {
-constexpr std::string_view URL = "http://192.168.177.100:8000";
 constexpr std::string_view CAMERAS = "/cameras";
 constexpr std::string_view MJPEG = "/jpeg";
 constexpr std::string_view H265 = "/h265";
@@ -21,6 +23,8 @@ constexpr std::string_view STOP = "/stop";
 constexpr auto OK = 200;
 
 PortPool pool(9000, 9064);
+std::mutex camera_ports_mutex;
+std::unordered_map<unsigned short,std::size_t> remote_ports;
 
 std::optional<nlohmann::json> get_json(std::string_view url, std::chrono::milliseconds timeout)
 {
@@ -71,14 +75,17 @@ void log(const cpr::Response &r, std::string_view action)
     }
 }
 
-std::string url(std::string_view endpoint) { return std::format("{}{}", URL, endpoint); }
+std::string url(std::string_view endpoint) { return xvc::device_url()+std::string(endpoint); }
 
 }  // namespace
 
 Camera::Camera(int id, std::string device_id, std::string name)
     : _id(id), _device_id(std::move(device_id)), _name(std::move(name))
 {
-    auto port = pool.allocate();
+    std::scoped_lock lock(camera_ports_mutex);
+    std::unordered_set<unsigned short> excluded;
+    for(const auto &[port,count]:remote_ports) excluded.insert(port);
+    auto port = pool.allocate(excluded);
     if (!port) {
         spdlog::error("Failed to allocate port for camera id: {}", _id);
         throw std::runtime_error("Failed to allocate port for camera");
@@ -92,7 +99,12 @@ Camera::Camera(int id, std::string device_id, std::string name)
 
 Camera::~Camera()
 {
-    if (pool.release(_port)) {
+    std::scoped_lock lock(camera_ports_mutex);
+    if(_remote_port) {
+        if(auto entry=remote_ports.find(_port);entry!=remote_ports.end() && --entry->second==0)
+            remote_ports.erase(entry);
+    }
+    if (!_remote_port && pool.release(_port)) {
         spdlog::debug(
             "Deleting camera id: {}, device_id: {}, name: {}, port: {}",
             _id,
@@ -121,7 +133,20 @@ std::unique_ptr<Camera> Camera::parse(std::string_view camera_json)
             json.at("device_id").get<std::string>(),
             json.at("name").get<std::string>()
         );
+        if(json.contains("stable_id") && json["stable_id"].is_string())
+            camera->adopt_capture_identity(json["stable_id"].get<std::string>());
 
+        if (json.contains("srt_port") && !json["srt_port"].is_null()) {
+            const auto &port=json["srt_port"];
+            if(!port.is_number_integer() || port.get<double>()<1024 || port.get<double>()>65535)
+                throw std::invalid_argument("Invalid shared SRT port");
+            camera->adopt_capture_state(json.value("stable_id", ""), port.get<unsigned short>());
+        }
+        if (json.contains("active_profile") && json["active_profile"].is_object()) {
+            const auto profile=xvc::parse_capture_profile(json["active_profile"]);
+            if(!profile) throw std::invalid_argument("Invalid shared camera profile");
+            camera->_active_profile=*profile;
+        }
         for (const auto &cap_json : json.at("caps")) {
             Camera::Cap cap{
                 .media_type = cap_json.at("media_type").get<std::string>(),
@@ -171,9 +196,22 @@ std::vector<std::unique_ptr<Camera>> Camera::cameras(std::chrono::milliseconds d
     return cameras;
 }
 
+void Camera::adopt_capture_state(std::string identity,unsigned short port) {
+    if(port<1024) throw std::invalid_argument("Invalid shared SRT port");
+    std::scoped_lock lock(camera_ports_mutex);
+    if(_remote_port) {
+        if(auto entry=remote_ports.find(_port);entry!=remote_ports.end() && --entry->second==0)
+            remote_ports.erase(entry);
+    }
+    if (!_remote_port) pool.release(_port);
+    ++remote_ports[port];
+    _remote_port=true; _port=port; _stable_id=std::move(identity);
+}
+
 bool Camera::start(const Cap &cap, std::chrono::milliseconds duration)
 {
-    const nlohmann::json payload{{"id", _id}, {"capability", cap.to_string()}, {"port", _port}};
+    nlohmann::json payload{{"id", _id}, {"capability", cap.to_string()}, {"port", _port}};
+    if(!_stable_id.empty())payload["stable_id"]=_stable_id;
 
     std::string _url;
     if (cap.media_type == "image/jpeg") {
@@ -197,7 +235,8 @@ bool Camera::start(const Cap &cap, std::chrono::milliseconds duration)
 
 bool Camera::stop(std::chrono::milliseconds duration)
 {
-    const nlohmann::json payload{{"id", _id}};
+    nlohmann::json payload{{"id", _id}};
+    if(!_stable_id.empty())payload["stable_id"]=_stable_id;
 
     auto res = post_json(url(STOP), payload, duration);
     if (res.status_code != OK) {

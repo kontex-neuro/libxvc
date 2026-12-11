@@ -35,13 +35,18 @@ PortPool::~PortPool()
 
 std::optional<PortPool::Port> PortPool::allocate()
 {
+    return allocate({});
+}
+
+std::optional<PortPool::Port> PortPool::allocate(const std::unordered_set<Port> &excluded)
+{
     if (_available_ports.empty()) {
         spdlog::warn("No available ports");
         return std::nullopt;
     }
 
     for (auto port : _shuffled_ports) {
-        if (!_available_ports.contains(port)) {
+        if (!_available_ports.contains(port) || excluded.contains(port)) {
             continue;
         }
         if (try_bind(port)) {

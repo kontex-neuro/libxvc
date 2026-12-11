@@ -21,6 +21,7 @@ public:
     PortPool &operator=(PortPool &&) = delete;
 
     [[nodiscard]] std::optional<Port> allocate();
+    [[nodiscard]] std::optional<Port> allocate(const std::unordered_set<Port> &excluded);
     bool release(Port port);
 
     [[nodiscard]] const std::unordered_set<Port> &available_ports() const noexcept
